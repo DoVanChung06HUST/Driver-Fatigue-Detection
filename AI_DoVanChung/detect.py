@@ -9,10 +9,11 @@ import mediapipe as mp
 
 
 # ================== CAU HINH: CHI CAN DOI O DAY ==================
-INPUT_MODE = "video"            # "video" hoac "camera"
+INPUT_MODE = "camera"            # "video" hoac "camera"
 VIDEO_FILENAME = "d_1.mp4"      # File nam trong thu muc samples/
 MAX_DISPLAY_WIDTH = 900         # Gioi han kich thuoc cua so
 MAX_DISPLAY_HEIGHT = 650
+SCALE_FACTOR = 1000             # He so chuyen EAR/MAR sang so nguyen
 # ================================================================
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -39,6 +40,12 @@ def calculate_ear(landmarks, eye_indices, width, height):
     if horizontal < 1e-6:
         return None
     return (vertical_1 + vertical_2) / (2.0 * horizontal)
+
+
+def to_fixed_point(value):
+    if value is None:
+        return -1
+    return int(value * SCALE_FACTOR + 0.5)
 
 
 def calculate_mar(landmarks, width, height):
@@ -177,7 +184,14 @@ def main():
             csv_path.open("w", encoding="utf-8", newline="") as csv_file,
         ):
             writer = csv.writer(csv_file)
-            writer.writerow(["timestamp_ms", "ear", "mar", "face_detected"])
+            writer.writerow([
+                "timestamp_ms",
+                "ear",
+                "mar",
+                "ear_int",
+                "mar_int",
+                "face_detected",
+            ])
 
             while True:
                 frame_start = time.monotonic()
@@ -220,6 +234,8 @@ def main():
                     timestamp_ms,
                     f"{average_ear:.4f}" if average_ear is not None else "",
                     f"{mar:.4f}" if mar is not None else "",
+                    to_fixed_point(average_ear),
+                    to_fixed_point(mar),
                     int(face_found),
                 ])
                 total += 1
