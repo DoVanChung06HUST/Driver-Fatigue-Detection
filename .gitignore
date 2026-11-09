@@ -1,0 +1,34 @@
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+
+# VS Code
+.vscode/
+
+# Temporary files
+*.log
+*.tmp
+
+# Private configuration
+.env
+.env.*
+
+# Videos and recordings
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# Generated outputs
+outputs/*
+!outputs/.gitkeep
+
+# Test evidence
+evidence/*
+!evidence/.gitkeep
