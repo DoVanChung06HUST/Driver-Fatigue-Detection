@@ -1,0 +1,11 @@
+# Thu vien Python cho AI (AI_DoVanChung) va huan luyen trong so AI Accelerator
+# Cai dat tu thu muc goc: python -m pip install -r requirements.txt
+
+# --- Module AI trich xuat EAR/MAR (AI_DoVanChung) ---
+opencv-python>=4.8,<5
+mediapipe>=0.10.21,<0.11
+numpy>=1.26,<3
+matplotlib>=3.8,<4
+
+# --- Module train trong so Logistic Regression cho Verilog (AI_accelerator) ---
+scikit-learn>=1.5,<2
