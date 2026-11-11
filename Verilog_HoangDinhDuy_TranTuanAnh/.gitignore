@@ -1,0 +1,6 @@
+# File sinh ra khi chay mo phong Icarus Verilog & GTKWave
+*.vvp
+*.vcd
+*.lxt
+*.log
+sim/

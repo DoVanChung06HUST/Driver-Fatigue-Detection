@@ -1,0 +1,72 @@
+{
+  "source": "Calibration dataset (chua co outputs/ tu detect.py): training_dataset.csv",
+  "samples_count": 50,
+  "class_0_normal": 25,
+  "class_1_warning": 25,
+  "train_accuracy_float": 1.0,
+  "train_accuracy_quantized": 1.0,
+  "confusion_matrix_quantized": [
+    [
+      25,
+      0
+    ],
+    [
+      0,
+      25
+    ]
+  ],
+  "float_model": {
+    "w1": -92.58148892495626,
+    "w2": 22.119166451545357,
+    "bias": 17.402454906760706
+  },
+  "quantized_verilog_int": {
+    "W1": -92581,
+    "W2": 22119,
+    "BIAS": 17402455,
+    "THRESHOLD": 0
+  },
+  "hex_file": "ai_weights.hex",
+  "test_vectors_check": [
+    {
+      "timestamp_ms": 0,
+      "ear_int": 277,
+      "mar_int": 27,
+      "face_detected": 1,
+      "logit_z": -7645269,
+      "predicted_status": "NORMAL"
+    },
+    {
+      "timestamp_ms": 1000,
+      "ear_int": 329,
+      "mar_int": 27,
+      "face_detected": 1,
+      "logit_z": -12459481,
+      "predicted_status": "NORMAL"
+    },
+    {
+      "timestamp_ms": 2000,
+      "ear_int": 39,
+      "mar_int": 27,
+      "face_detected": 1,
+      "logit_z": 14389009,
+      "predicted_status": "WARNING"
+    },
+    {
+      "timestamp_ms": 3000,
+      "ear_int": 275,
+      "mar_int": 951,
+      "face_detected": 1,
+      "logit_z": 12977849,
+      "predicted_status": "WARNING"
+    },
+    {
+      "timestamp_ms": 4000,
+      "ear_int": -1,
+      "mar_int": -1,
+      "face_detected": 0,
+      "logit_z": 0,
+      "predicted_status": "UNKNOWN"
+    }
+  ]
+}
