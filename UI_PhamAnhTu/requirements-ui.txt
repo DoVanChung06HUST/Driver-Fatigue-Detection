@@ -1,0 +1,5 @@
+opencv-contrib-python>=4.8,<5
+mediapipe>=0.10.21,<0.11
+numpy>=1.26,<3
+Pillow>=10,<13
+pyserial>=3.5,<4
