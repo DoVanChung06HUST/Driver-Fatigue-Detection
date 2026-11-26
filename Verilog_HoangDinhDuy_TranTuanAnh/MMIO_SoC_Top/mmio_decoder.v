@@ -40,24 +40,24 @@ module mmio_decoder (
     // Giao dien UART RX
     input  wire        uart_rx_ready,
     input  wire [7:0]  uart_rx_data,
-    output reg         uart_rx_ack,
+    output wire        uart_rx_ack,
 
     // Giao dien UART TX
     input  wire        uart_tx_busy,
-    output reg         uart_tx_start,
-    output reg  [7:0]  uart_tx_data,
+    output wire        uart_tx_start,
+    output wire [7:0]  uart_tx_data,
 
-    // Giao dien Khoi Tang Toc AI (ai_accelerator)
-    output reg  signed [31:0] ai_in_ear,
-    output reg  signed [31:0] ai_in_mar,
-    output reg                ai_start,
-    input  wire               ai_done,
-    input  wire        [31:0] ai_result,
+    // Giao dien Khoi Tang Toc AI (ai_accelerator_top)
+    output reg  [5:0]  ai_addr,
+    output reg         ai_we,
+    output reg  [31:0] ai_wdata,
+    input  wire        ai_done,
+    input  wire [1:0]  ai_active_status,
 
-    // Giao dien GPIO Buzzer
-    output reg         buzzer_we,
-    output reg         buzzer_wdata,
-    input  wire        buzzer_rdata
+    // Giao dien GPIO Buzzer & LED
+    output wire        buzzer_we,
+    output wire [31:0] buzzer_wdata,
+    input  wire [31:0] buzzer_rdata
 );
 
     // Kiem tra vung dia chi RAM (< 4KB)
@@ -68,50 +68,63 @@ module mmio_decoder (
     assign dmem_wdata = mem_write_data;
 
     // ------------------------------------------------------------------------
-    // 1. Mach dieu phoi GHI (Write Decoder)
+    // 1. Mach dieu phoi GHI cho UART TX, GPIO va UART RX ACK
     // ------------------------------------------------------------------------
+    assign uart_tx_start = mem_write_en && (mem_addr == 32'hFFFF_0008) && !uart_tx_busy;
+    assign uart_tx_data  = mem_write_data[7:0];
+    assign uart_rx_ack   = mem_read_en  && (mem_addr == 32'hFFFF_0004);
+
+    assign buzzer_we     = mem_write_en && (mem_addr == 32'hFFFF_0030);
+    assign buzzer_wdata  = mem_write_data;
+
+    // ------------------------------------------------------------------------
+    // 2. Mach chuyen doi MMIO cho Khoi Tang Toc AI (ai_accelerator_top)
+    //    Giu nguyen ban do dia chi 0xFFFF_0010..0xFFFF_0020 cua firmware.asm
+    //    va tu dong bat face_detected = 1 sau reset neu firmware khong ghi 0xFFFF_0024.
+    // ------------------------------------------------------------------------
+    wire is_ai_ear  = (mem_addr == 32'hFFFF_0010);
+    wire is_ai_mar  = (mem_addr == 32'hFFFF_0014);
+    wire is_ai_ctrl = (mem_addr == 32'hFFFF_0018);
+    wire is_ai_meta = (mem_addr == 32'hFFFF_0024);
+    wire is_ai_hit  = mem_write_en && (is_ai_ear || is_ai_mar || is_ai_ctrl || is_ai_meta);
+
+    reg ai_face_init;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            uart_tx_start <= 1'b0;
-            uart_tx_data  <= 8'h00;
-            ai_in_ear     <= 32'sd0;
-            ai_in_mar     <= 32'sd0;
-            ai_start      <= 1'b0;
-            buzzer_we     <= 1'b0;
-            buzzer_wdata  <= 1'b0;
-        end else begin
-            // Cac tin hieu xung tu dong reset ve 0 sau 1 chu ky
-            uart_tx_start <= 1'b0;
-            ai_start      <= 1'b0;
-            buzzer_we     <= 1'b0;
+            ai_face_init <= 1'b0;
+        end else if (!ai_face_init && !is_ai_hit) begin
+            ai_face_init <= 1'b1;
+        end else if (mem_write_en && is_ai_meta) begin
+            ai_face_init <= 1'b1;
+        end
+    end
 
-            if (mem_write_en) begin
-                case (mem_addr)
-                    32'hFFFF_0008: begin // Kich hoat UART TX gui byte
-                        uart_tx_data  <= mem_write_data[7:0];
-                        uart_tx_start <= 1'b1;
-                    end
-                    32'hFFFF_0010: begin // Chot in_ear vao khoi AI
-                        ai_in_ear     <= mem_write_data;
-                    end
-                    32'hFFFF_0014: begin // Chot in_mar vao khoi AI
-                        ai_in_mar     <= mem_write_data;
-                    end
-                    32'hFFFF_0018: begin // Bat xung start cho khoi AI
-                        ai_start      <= mem_write_data[0];
-                    end
-                    32'hFFFF_0030: begin // Chot bit [0] ra buzzer
-                        buzzer_we     <= 1'b1;
-                        buzzer_wdata  <= mem_write_data[0];
-                    end
-                    default: ;
-                endcase
+    always @(*) begin
+        if (is_ai_hit) begin
+            ai_we    = 1'b1;
+            ai_wdata = mem_write_data;
+            if (is_ai_ear) begin
+                ai_addr = 6'h00; // REG_EAR_IN
+            end else if (is_ai_mar) begin
+                ai_addr = 6'h04; // REG_MAR_IN
+            end else if (is_ai_meta) begin
+                ai_addr = 6'h08; // REG_META_IN (bit[0] = face_detected)
+            end else begin
+                ai_addr = 6'h10; // REG_CTRL (bit[0] = start)
             end
+        end else if (!ai_face_init) begin
+            ai_we    = 1'b1;
+            ai_addr  = 6'h08;    // REG_META_IN
+            ai_wdata = 32'd1;    // face_detected = 1
+        end else begin
+            ai_we    = 1'b0;
+            ai_addr  = 6'h00;
+            ai_wdata = 32'd0;
         end
     end
 
     // ------------------------------------------------------------------------
-    // 2. Mach dieu phoi DOC (Read Multiplexer)
+    // 3. Mach dieu phoi DOC (Read Multiplexer)
     // ------------------------------------------------------------------------
     always @(*) begin
         if (is_ram) begin
@@ -122,23 +135,10 @@ module mmio_decoder (
                 32'hFFFF_0004: mem_read_data = {24'd0, uart_rx_data};
                 32'hFFFF_0008: mem_read_data = {31'd0, uart_tx_busy};
                 32'hFFFF_001C: mem_read_data = {31'd0, ai_done};
-                32'hFFFF_0020: mem_read_data = ai_result;
-                32'hFFFF_0030: mem_read_data = {31'd0, buzzer_rdata};
+                32'hFFFF_0020: mem_read_data = {30'd0, ai_active_status};
+                32'hFFFF_0030: mem_read_data = buzzer_rdata;
                 default:       mem_read_data = 32'd0;
             endcase
-        end
-    end
-
-    // Tu dong xoa co uart_rx_ready ngay khi CPU doc dia chi 0xFFFF_0004
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            uart_rx_ack <= 1'b0;
-        end else begin
-            if (mem_read_en && (mem_addr == 32'hFFFF_0004)) begin
-                uart_rx_ack <= 1'b1;
-            end else begin
-                uart_rx_ack <= 1'b0;
-            end
         end
     end
 

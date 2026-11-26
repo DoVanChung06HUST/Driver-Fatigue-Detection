@@ -22,8 +22,9 @@
 `timescale 1ns/1ps
 
 module soc_top #(
-    parameter CLKS_PER_BIT = 434, // 50 MHz / 115200 bps
-    parameter HEX_FILE     = "firmware.hex"
+    parameter CLKS_PER_BIT    = 434, // 50 MHz / 115200 bps
+    parameter HEX_FILE        = "firmware.hex",
+    parameter WEIGHT_HEX_FILE = "ai_weights.hex"
 )(
     input  wire clk,
     input  wire reset,
@@ -61,17 +62,18 @@ module soc_top #(
     wire        uart_tx_start;
     wire [7:0]  uart_tx_data;
 
-    // Day noi Khoi Tang Toc AI
-    wire signed [31:0] ai_in_ear;
-    wire signed [31:0] ai_in_mar;
-    wire               ai_start;
-    wire               ai_done;
-    wire        [31:0] ai_result;
+    // Day noi Khoi Tang Toc AI (ai_accelerator_top)
+    wire [5:0]  ai_addr;
+    wire        ai_we;
+    wire [31:0] ai_wdata;
+    wire        ai_done;
+    wire [1:0]  ai_active_status;
 
     // Day noi GPIO Buzzer
-    wire buzzer_we;
-    wire buzzer_wdata;
-    wire buzzer_state;
+    wire        buzzer_we;
+    wire [31:0] buzzer_wdata;
+    wire [31:0] gpio_rdata;
+    wire        buzzer_state;
 
     assign buzzer_out = buzzer_state;
 
@@ -142,69 +144,83 @@ module soc_top #(
         .uart_tx_start  (uart_tx_start),
         .uart_tx_data   (uart_tx_data),
 
-        // Ket noi Khoi AI
-        .ai_in_ear      (ai_in_ear),
-        .ai_in_mar      (ai_in_mar),
-        .ai_start       (ai_start),
-        .ai_done        (ai_done),
-        .ai_result      (ai_result),
+        // Ket noi Khoi AI (ai_accelerator_top)
+        .ai_addr          (ai_addr),
+        .ai_we            (ai_we),
+        .ai_wdata         (ai_wdata),
+        .ai_done          (ai_done),
+        .ai_active_status (ai_active_status),
 
-        // Ket noi Buzzer
-        .buzzer_we      (buzzer_we),
-        .buzzer_wdata   (buzzer_wdata),
-        .buzzer_rdata   (buzzer_state)
+        // Ket noi GPIO Buzzer & LED
+        .buzzer_we        (buzzer_we),
+        .buzzer_wdata     (buzzer_wdata),
+        .buzzer_rdata     (gpio_rdata)
     );
 
     // ------------------------------------------------------------------------
-    // 5. Khối Tăng Tốc AI (ai_accelerator)
+    // 5. Khoi Tang Toc AI (ai_accelerator_top)
     // ------------------------------------------------------------------------
-    ai_accelerator u_ai (
-        .clk    (clk),
-        .rst_n  (rst_n),
-        .start  (ai_start),
-        .in_ear (ai_in_ear),
-        .in_mar (ai_in_mar),
-        .done   (ai_done),
-        .result (ai_result)
+    ai_accelerator_top #(
+        .WEIGHT_HEX_FILE (WEIGHT_HEX_FILE)
+    ) u_ai (
+        .clk               (clk),
+        .rst_n             (rst_n),
+        .addr              (ai_addr),
+        .write_en          (ai_we),
+        .read_en           (1'b0),
+        .write_data        (ai_wdata),
+        .read_data         (),
+        .done_out          (ai_done),
+        .busy_out          (),
+        .active_status_out (ai_active_status),
+        .warning_out       ()
     );
 
     // ------------------------------------------------------------------------
-    // 6. Ngoại vi UART RX (Bộ nhận từ PC)
+    // 6. Ngoai vi UART RX (Bo nhan tu PC)
     // ------------------------------------------------------------------------
     uart_rx #(
-        .CLKS_PER_BIT(CLKS_PER_BIT)
+        .CLK_FREQ  (CLKS_PER_BIT),
+        .BAUD_RATE (1)
     ) u_uart_rx (
-        .clk      (clk),
-        .rst_n    (rst_n),
-        .rx_pin   (uart_rx_pin),
-        .rx_ack   (uart_rx_ack),
-        .rx_ready (uart_rx_ready),
-        .rx_data  (uart_rx_data)
+        .clk           (clk),
+        .rst_n         (rst_n),
+        .uart_rx_pin   (uart_rx_pin),
+        .rx_read_ack   (uart_rx_ack),
+        .rx_data       (uart_rx_data),
+        .rx_ready      (uart_rx_ready),
+        .rx_frame_err  (),
+        .rx_overrun    (),
+        .rx_done_pulse ()
     );
 
     // ------------------------------------------------------------------------
-    // 7. Ngoại vi UART TX (Bộ truyền về PC)
+    // 7. Ngoai vi UART TX (Bo truyen ve PC)
     // ------------------------------------------------------------------------
     uart_tx #(
-        .CLKS_PER_BIT(CLKS_PER_BIT)
+        .CLK_FREQ  (CLKS_PER_BIT),
+        .BAUD_RATE (1)
     ) u_uart_tx (
-        .clk      (clk),
-        .rst_n    (rst_n),
-        .tx_start (uart_tx_start),
-        .tx_data  (uart_tx_data),
-        .tx_pin   (uart_tx_pin),
-        .tx_busy  (uart_tx_busy)
+        .clk           (clk),
+        .rst_n         (rst_n),
+        .tx_start      (uart_tx_start),
+        .tx_data       (uart_tx_data),
+        .uart_tx_pin   (uart_tx_pin),
+        .tx_busy       (uart_tx_busy),
+        .tx_done_pulse ()
     );
 
     // ------------------------------------------------------------------------
-    // 8. Điều khiển GPIO Buzzer
+    // 8. Dieu khien GPIO Buzzer
     // ------------------------------------------------------------------------
     gpio_controller u_gpio (
         .clk        (clk),
         .rst_n      (rst_n),
         .write_en   (buzzer_we),
         .write_data (buzzer_wdata),
-        .buzzer_out (buzzer_state)
+        .gpio_reg   (gpio_rdata),
+        .buzzer_out (buzzer_state),
+        .leds_out   ()
     );
 
 endmodule

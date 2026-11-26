@@ -137,6 +137,38 @@ module tb_mips_core;
         #1;
         check("LW: $s1 nap gia tri mem_read_data 0xCAFE1234", (dut.u_reg_file.registers[17] == 32'hCAFE1234));
 
+        // 11. ANDI $t8, $t1, 0x000F => 100 & 15 = 4 ($t8 = reg 24)
+        @(negedge clk);
+        instr = 32'h3138000f; // andi $t8, $t1, 0x000f
+        @(posedge clk);
+        #1;
+        check("ANDI: $t8 = 100 & 0xF = 4", (dut.u_reg_file.registers[24] == 32'd4));
+
+        // 12. ORI $t9, $t2, 0x0003 => 40 | 3 = 43 ($t9 = reg 25)
+        @(negedge clk);
+        instr = 32'h35590003; // ori $t9, $t2, 0x0003
+        @(posedge clk);
+        #1;
+        check("ORI: $t9 = 40 | 3 = 43", (dut.u_reg_file.registers[25] == 32'd43));
+
+        // 13. BEQ $t1, $t1, +2 (nhay +12 byte tu pc_out)
+        @(negedge clk);
+        instr = 32'h11290002; // beq $t1, $t1, 2
+        #1;
+        check("BEQ (taken): pc_next = pc_out + 12", (dut.pc_next == (pc_out + 32'd12)));
+
+        // 14. BNE $t1, $t2, +3 (100 != 40 => nhay +16 byte tu pc_out)
+        @(negedge clk);
+        instr = 32'h152a0003; // bne $t1, $t2, 3
+        #1;
+        check("BNE (taken): pc_next = pc_out + 16", (dut.pc_next == (pc_out + 32'd16)));
+
+        // 15. J 0x00000100 (word index 0x40)
+        @(negedge clk);
+        instr = 32'h08000040; // j 0x40
+        #1;
+        check("J: pc_next = 0x00000100", (dut.pc_next == 32'h00000100));
+
         $display("============================================================================");
         $display("  KET QUA MIPS CORE: %0d PASSED, %0d FAILED", pass_count, fail_count);
         $display("============================================================================");

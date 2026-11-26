@@ -25,6 +25,11 @@ module tb_soc_top;
     integer pass_count = 0;
     integer fail_count = 0;
 
+    reg [7:0] uart_tx_captured;
+    reg       uart_tx_received;
+    reg       uart_tx_stop_ok;
+    integer   bit_i;
+
     // Khoi tao SoC Top-Level
     // De mo phong nhanh UART, su dung CLKS_PER_BIT = 16 trong testbench
     soc_top #(
@@ -95,6 +100,7 @@ module tb_soc_top;
         // Kiem tra ket qua tap thanh ghi MIPS ben trong CPU
         check("Thanh ghi $s1 nhan ket qua AI = 0 (Tinh tao)", (dut.u_cpu.u_reg_file.registers[17] == 32'd0));
         check("Thanh ghi $s2 nhan ket qua AI = 1 (Ngu gat)",  (dut.u_cpu.u_reg_file.registers[18] == 32'd1));
+        check("UART TX gui dung byte canh bao 0xFF", (uart_tx_received && uart_tx_stop_ok && (uart_tx_captured == 8'hFF)));
 
         $display("============================================================================");
         $display("  KET QUA KIEM THU SOC: %0d PASSED, %0d FAILED", pass_count, fail_count);
@@ -107,6 +113,25 @@ module tb_soc_top;
         end
 
         $finish;
+    end
+
+    // Giam sat va giai ma khung UART TX (8N1, CLKS_PER_BIT = 16)
+    initial begin
+        uart_tx_captured = 8'h00;
+        uart_tx_received = 1'b0;
+        uart_tx_stop_ok  = 1'b0;
+        @(negedge reset);
+        @(negedge uart_tx_pin);
+        repeat (8) @(posedge clk);
+        if (uart_tx_pin == 1'b0) begin
+            for (bit_i = 0; bit_i < 8; bit_i = bit_i + 1) begin
+                repeat (16) @(posedge clk);
+                uart_tx_captured[bit_i] = uart_tx_pin;
+            end
+            repeat (16) @(posedge clk);
+            uart_tx_stop_ok  = (uart_tx_pin == 1'b1);
+            uart_tx_received = 1'b1;
+        end
     end
 
 endmodule
