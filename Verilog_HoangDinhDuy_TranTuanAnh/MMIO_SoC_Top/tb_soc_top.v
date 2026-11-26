@@ -49,7 +49,7 @@ module tb_soc_top;
 
     // Nhiem vu kiem tra assert
     task check;
-        input [255:0] test_name;
+        input [511:0] test_name;
         input condition;
         begin
             if (condition) begin
@@ -80,9 +80,11 @@ module tb_soc_top;
         reset = 1'b0;
         $display("[INFO] Da giai phong Reset. CPU MIPS bat dau thuc thi tu dia chi 0x00000000...");
 
-        // Cho CPU thuc thi Test Case 1 (Tai xe tinh tao)
-        // Cho khoang 2000 ns (100 chu ky clock)
-        #2000;
+        // Cho CPU thuc thi xong Test Case 1 (PC toi 0x002C ngay sau sw buzzer=0)
+        repeat (200) begin
+            if (dut.u_cpu.pc_out < 32'h0000_002C) @(posedge clk);
+        end
+        #1;
 
         // Kiem tra ket qua sau Test Case 1: Buzzer van bang 0 (Tinh tao)
         check("Test Case 1 (Awake: EAR=277, MAR=27) -> Buzzer van bang 0", (buzzer_out == 1'b0));

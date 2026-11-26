@@ -40,7 +40,7 @@ module tb_mips_core;
     always #10 clk = ~clk;
 
     task check;
-        input [255:0] name;
+        input [511:0] name;
         input cond;
         begin
             if (cond) begin
