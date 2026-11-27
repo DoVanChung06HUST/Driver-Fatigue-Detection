@@ -27,6 +27,12 @@ import sys
 from pathlib import Path
 
 # Tham số mặc định khớp với AI_accelerator/ai_weights.hex & ai_temporal_filter.v
+DEFAULT_WEIGHTS_HEX = (
+    Path(__file__).resolve().parent.parent
+    / "Verilog_HoangDinhDuy_TranTuanAnh"
+    / "AI_accelerator"
+    / "ai_weights.hex"
+)
 DEFAULT_W1 = -92581
 DEFAULT_W2 = 22119
 DEFAULT_BIAS = 17402455
@@ -105,7 +111,19 @@ def load_weights_from_hex(hex_path: Path | None) -> tuple[int, int, int, int, st
 class ProtocolEvaluator:
     """Mô phỏng máy trạng thái khớp 1:1 với Verilog ai_classifier.v + ai_temporal_filter.v."""
 
-    def __init__(self, w1: int, w2: int, bias: int, threshold: int):
+    def __init__(
+        self,
+        w1: int | None = None,
+        w2: int | None = None,
+        bias: int | None = None,
+        threshold: int | None = None,
+    ):
+        if None in (w1, w2, bias, threshold):
+            dw1, dw2, dbias, dthresh, _ = load_weights_from_hex(DEFAULT_WEIGHTS_HEX)
+            w1 = dw1 if w1 is None else w1
+            w2 = dw2 if w2 is None else w2
+            bias = dbias if bias is None else bias
+            threshold = dthresh if threshold is None else threshold
         self.w1 = w1
         self.w2 = w2
         self.bias = bias
@@ -159,7 +177,11 @@ def parse_int_field(val: str, default: int = -1) -> int:
         return default
 
 
-def build_golden_vectors(weights: tuple[int, int, int, int]) -> list[tuple[int, int, int, int, int, str]]:
+def build_golden_vectors(
+    weights: tuple[int, int, int, int] | None = None,
+) -> list[tuple[int, int, int, int, int, str]]:
+    if weights is None:
+        weights = load_weights_from_hex(DEFAULT_WEIGHTS_HEX)[:4]
     evaluator = ProtocolEvaluator(*weights)
     vectors = []
     for ts, ear_i, mar_i, face_d, cmt in GOLDEN_FRAMES_RAW:
@@ -168,8 +190,13 @@ def build_golden_vectors(weights: tuple[int, int, int, int]) -> list[tuple[int, 
     return vectors
 
 
-def convert_csv_to_vectors(csv_path: Path, weights: tuple[int, int, int, int]) -> list[tuple[int, int, int, int, int, str]]:
+def convert_csv_to_vectors(
+    csv_path: Path | str,
+    weights: tuple[int, int, int, int] | None = None,
+) -> list[tuple[int, int, int, int, int, str]]:
     """Đọc CSV 6 cột và tính expected_state cho từng frame theo đúng logic Verilog."""
+    if weights is None:
+        weights = load_weights_from_hex(DEFAULT_WEIGHTS_HEX)[:4]
     evaluator = ProtocolEvaluator(*weights)
     vectors = []
 
@@ -201,14 +228,22 @@ def convert_csv_to_vectors(csv_path: Path, weights: tuple[int, int, int, int]) -
 
 def export_mips_asm(
     vectors: list[tuple[int, int, int, int, int, str]],
-    weights: tuple[int, int, int, int],
-    weight_src: str,
-    out_path: Path,
-    title: str,
+    out_path: Path | str,
+    title: str = "HOST APPLICATION VECTORS",
+    weights: tuple[int, int, int, int] | None = None,
+    weight_src: str | None = None,
 ):
     """Xuất trọng số và mảng vector sang định dạng MIPS Assembly .data."""
+    if weights is None or weight_src is None:
+        dw1, dw2, dbias, dthresh, dsrc = load_weights_from_hex(DEFAULT_WEIGHTS_HEX)
+        if weights is None:
+            weights = (dw1, dw2, dbias, dthresh)
+        if weight_src is None:
+            weight_src = dsrc
+
     w1, w2, bias, thresh = weights
     num_frames = len(vectors)
+    out_file = Path(out_path)
     lines = [
         "# ============================================================================",
         f"# {title}",
@@ -241,13 +276,13 @@ def export_mips_asm(
         lines.append(f"    .word {t:8d}, {ear:6d}, {mar:6d}, {face:2d}, {exp:2d}")
 
     lines.append("")
-    out_path.write_text("\n".join(lines), encoding="utf-8")
-    print(f"[OK] Da xuat {num_frames} frames va trong so ({w1}, {w2}, {bias}, {thresh}) vao: {out_path}")
+    out_file.write_text("\n".join(lines), encoding="utf-8")
+    print(f"[OK] Da xuat {num_frames} frames va trong so ({w1}, {w2}, {bias}, {thresh}) vao: {out_file}")
 
 
 def main():
     base_dir = Path(__file__).resolve().parent
-    default_hex = base_dir.parent / "Verilog_HoangDinhDuy_TranTuanAnh" / "AI_accelerator" / "ai_weights.hex"
+    default_hex = DEFAULT_WEIGHTS_HEX
 
     parser = argparse.ArgumentParser(description="Chuyen doi CSV AI sang test vector MIPS Assembly (khop Verilog)")
     parser.add_argument("--csv", type=str, help="Duong dan toi file CSV 6 cot cua AI")
@@ -263,7 +298,13 @@ def main():
         out_file = (base_dir / args.out) if args.out == "test_vectors_mips.asm" else Path(args.out).resolve()
         print("[INFO] Dang tao bo 34 Golden Frames kiem thu chuan (khop Verilog AI Accelerator)...")
         vectors = build_golden_vectors(weights)
-        export_mips_asm(vectors, weights, weight_src, out_file, "BO 34 GOLDEN FRAMES KIEM THU CHUAN (MIPS MARS 4.5)")
+        export_mips_asm(
+            vectors,
+            out_file,
+            "BO 34 GOLDEN FRAMES KIEM THU CHUAN (MIPS MARS 4.5)",
+            weights=weights,
+            weight_src=weight_src,
+        )
     else:
         csv_file = Path(args.csv).resolve()
         if not csv_file.is_file():
@@ -273,7 +314,13 @@ def main():
 
         print(f"[INFO] Dang doc va phan tich file CSV: {csv_file.name}...")
         vectors = convert_csv_to_vectors(csv_file, weights)
-        export_mips_asm(vectors, weights, weight_src, out_file, f"TEST VECTORS TRICH XUAT TU: {csv_file.name}")
+        export_mips_asm(
+            vectors,
+            out_file,
+            f"TEST VECTORS TRICH XUAT TU: {csv_file.name}",
+            weights=weights,
+            weight_src=weight_src,
+        )
 
 
 if __name__ == "__main__":
