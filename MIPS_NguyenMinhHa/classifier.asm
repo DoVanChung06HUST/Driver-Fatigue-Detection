@@ -4,13 +4,17 @@
 # Du an: Driver Fatigue Detection - Kien truc may tinh
 # Moi truong chay: Trinh gia lap MARS 4.5 (MIPS32)
 # ============================================================================
-# Mo ta:
+# Mo ta (Thong nhat 1:1 voi khoi Verilog AI_accelerator):
 #   - Doc tung vector dac trung (timestamp_ms, ear_int, mar_int, face_detected)
-#   - Kiem tra tinh hop le, xu ly mat khuon mat / gia tri thieu (-1)
-#   - Kiem tra timestamp khong tang (t <= last_valid_ms) -> bao loi UNKNOWN
-#   - Kiem tra khoang cach thoi gian (Gap > 300ms) -> huy chuoi cu
-#   - Phan loai nguong: EAR < 200 hoac MAR > 500
-#   - Bo loc thoi gian: chi bat WARNING khi vi pham keo dai lien tuc >= 800ms
+#   - Kiem tra tinh hop le, xu ly mat khuon mat / gia tri thieu (-1) -> UNKNOWN
+#   - Tinh Logistic Regression 64-bit signed MAC giong ai_mac_unit.v:
+#       logit_z = W1 * ear_int + W2 * mar_int + BIAS
+#       logit_z >= WEIGHT_THRESHOLD -> ung vien WARNING, nguoc lai NORMAL
+#   - Bo loc thoi gian giong ai_temporal_filter.v:
+#       + Chi bat WARNING khi keo dai lien tuc >= 800ms
+#       + Khi timestamp khong tang (<= last_valid_ms) hoac gap > 300ms:
+#         huy chuoi cu; neu frame hien tai la ung vien WARNING thi khoi tao
+#         chuoi moi ngay tai frame hien tai (dur = 0, tra ve NORMAL)
 #   - Tu dong so khop expected_state, in log tung frame [PASS]/[FAIL] va tong ket
 # ============================================================================
 
@@ -19,10 +23,8 @@
 # ----------------------------------------------------------------------------
 .eqv STATUS_NORMAL       0      # Tai xe tinh tao / Binh thuong
 .eqv STATUS_WARNING      1      # Canh bao ngu gat / ngap keo dai >= 800ms
-.eqv STATUS_UNKNOWN      2      # Mat mat / Du lieu thieu (-1) / Loi thoi gian
+.eqv STATUS_UNKNOWN      2      # Mat mat / Du lieu thieu (-1)
 
-.eqv EAR_THRESHOLD     200      # Nguong EAR (0.20 * 1000)
-.eqv MAR_THRESHOLD     500      # Nguong MAR (0.50 * 1000)
 .eqv MIN_DURATION_MS   800      # Thoi luong kich hoat canh bao toi thieu (800ms)
 .eqv MAX_GAP_MS        300      # Khoang ngat toi da giua 2 frame (300ms)
 
@@ -31,7 +33,7 @@
 # ----------------------------------------------------------------------------
 .data
 str_header:
-    .asciiz "\n========================================================================================\n  KIEM THU THUAT TOAN MIPS - DRIVER FATIGUE DETECTION (MARS 4.5)\n  Module: MIPS Assembly | He thong canh bao ngu gat\n========================================================================================\n"
+    .asciiz "\n========================================================================================\n  KIEM THU THUAT TOAN MIPS - DRIVER FATIGUE DETECTION (MARS 4.5)\n  Module: MIPS Assembly | Dong bo Logistic Regression & Temporal Filter voi Verilog\n========================================================================================\n"
 str_frame_prefix:   .asciiz "[FRAME "
 str_frame_mid:      .asciiz "] Time: "
 str_ms:             .asciiz "ms | EAR: "
@@ -56,11 +58,11 @@ str_summary_passed:
 str_summary_failed:
     .asciiz " FAILED\n"
 str_all_pass:
-    .asciiz ">>> KET LUAN: TOAN BO 25/25 TEST FRAMES CHAY DUNG 100% (PASS)!\n========================================================================================\n"
+    .asciiz ">>> KET LUAN: TOAN BO TEST FRAMES CHAY DUNG 100% (PASS)!\n========================================================================================\n"
 str_has_fail:
     .asciiz ">>> KET LUAN: CO TEST CASE THAT BAI (FAIL), CAN KIEM TRA LAI!\n========================================================================================\n"
 
-# Nap mang du lieu kiem thu test_vectors_mips.asm
+# Nap trong so Logistic va mang du lieu kiem thu tu test_vectors_mips.asm
 .include "test_vectors_mips.asm"
 
 # ----------------------------------------------------------------------------
@@ -82,8 +84,8 @@ main:
 
     # --- Khoi tao con tro mang va bo dem frame ---
     la      $s4, TEST_VECTORS   # $s4: con tro duyet mang TEST_VECTORS
-    lw      $t8, NUM_FRAMES     # $t8: tong so frames (25)
-    li      $t9, 0              # $t9: frame_idx = 0..24
+    lw      $t8, NUM_FRAMES     # $t8: tong so frames
+    li      $t9, 0              # $t9: frame_idx = 0..NUM_FRAMES-1
 
     # --- In Header tieu de ---
     li      $v0, 4
@@ -104,7 +106,7 @@ loop_frames:
     lw      $s7, 16($s4)        # $s7: expected_state
 
     # Goi chuong trinh con phan loai trang thai
-    jal     classify_frame      # Ket qua tra ve nam o $v0 (actual_state)
+    jal     classify_frame      # Ket qua tra ve nam o $v0 (ban sao tai $v1)
 
     # --- In log chi tiet cho frame hien tai ---
     # In "[FRAME "
@@ -172,7 +174,7 @@ print_idx_num:
     li      $t0, 0
     beqz    $s0, print_dur_val
     lw      $t1, 0($s4)         # timestamp_ms
-    sub     $t0, $t1, $s1       # duration = timestamp - start_ms
+    subu    $t0, $t1, $s1       # duration = timestamp - start_ms
 
 print_dur_val:
     move    $a0, $t0
@@ -184,8 +186,8 @@ print_dur_val:
     la      $a0, str_state
     syscall
 
-    # In ten trang thai thuc te ($v1 chua actual_state da luu tu truoc)
-    move    $a0, $v1            # Lay lai actual_state
+    # In ten trang thai thuc te ($v1 chua actual_state)
+    move    $a0, $v1
     jal     print_state_name
 
     # In " | Expected: "
@@ -270,95 +272,120 @@ exit_program:
 # 4. CHUONG TRINH CON PHAN LOAI TRANG THAI (classify_frame)
 # ============================================================================
 # Dau vao (Input):
-#   $a0: timestamp_ms (unsigned/positive integer)
-#   $a1: ear_int (signed integer x1000, -1 khi thieu)
-#   $a2: mar_int (signed integer x1000, -1 khi thieu)
+#   $a0: timestamp_ms (uint32)
+#   $a1: ear_int (signed 32-bit x1000, -1 khi thieu)
+#   $a2: mar_int (signed 32-bit x1000, -1 khi thieu)
 #   $a3: face_detected (1: co mat, 0: mat mat, -1: thieu)
 #
 # Thanh ghi trang thai chuoi su dung (persistent across calls):
-#   $s0: streak_active (1: dang co chuoi vi pham, 0: khong)
-#   $s1: start_ms (moc thoi gian bat dau chuoi vi pham)
+#   $s0: streak_active (1: dang co chuoi WARNING, 0: khong)
+#   $s1: start_ms (moc thoi gian bat dau chuoi WARNING)
 #   $s2: last_valid_ms (moc thoi gian frame hop le gan nhat)
 #   $s3: has_last_valid (1: da co frame hop le truoc do, 0: chua co)
 #
+# Thanh ghi tam su dung: $t0-$t7 (khong lam hong $t8, $t9, $s4-$s7 cua main)
+#
 # Dau ra (Output):
 #   $v0: ma trang thai (0: STATUS_NORMAL, 1: STATUS_WARNING, 2: STATUS_UNKNOWN)
-#   $v1: luu mot ban sao cua ma trang thai de test harness su dung an toan
+#   $v1: ban sao cua $v0 de test harness su dung an toan khi goi syscall
 # ============================================================================
 classify_frame:
     # ------------------------------------------------------------------------
-    # [Kiem tra 1]: Tinh hop le cua du lieu va mat khuon mat
+    # [Buoc 1]: Kiem tra tinh hop le cua du lieu va mat khuon mat (ai_classifier.v)
     # ------------------------------------------------------------------------
     blez    $a3, cf_ret_unknown         # face_detected <= 0 -> UNKNOWN
     bltz    $a1, cf_ret_unknown         # ear_int < 0 (-1) -> UNKNOWN
     bltz    $a2, cf_ret_unknown         # mar_int < 0 (-1) -> UNKNOWN
 
     # ------------------------------------------------------------------------
-    # [Kiem tra 2]: Timestamp khong tang (t_ms <= last_valid_ms)
+    # [Buoc 2]: Tinh 64-bit signed MAC: logit_z = W1*ear_int + W2*mar_int + BIAS
+    #           (Khop chinh xac 64-bit accumulator trong ai_mac_unit.v)
     # ------------------------------------------------------------------------
-    beqz    $s3, cf_check_gap           # Neu chua co last_valid thi bo qua kiem tra nay
-    ble     $a0, $s2, cf_ret_unknown    # timestamp <= last_valid -> Loi du lieu -> UNKNOWN
+    lw      $t0, WEIGHT_W1
+    mult    $t0, $a1                    # (HI:LO) = W1 * ear_int (signed 64-bit)
+    mfhi    $t2                         # $t2 = hi1
+    mflo    $t3                         # $t3 = lo1
+
+    lw      $t0, WEIGHT_W2
+    mult    $t0, $a2                    # (HI:LO) = W2 * mar_int (signed 64-bit)
+    mfhi    $t4                         # $t4 = hi2
+    mflo    $t5                         # $t5 = lo2
+
+    # Cong 64-bit: ($t2:$t3) + ($t4:$t5) -> ($t2:$t0)
+    addu    $t0, $t3, $t5               # lo_12 = lo1 + lo2
+    sltu    $t1, $t0, $t3               # carry1 = (lo_12 < lo1) ? 1 : 0
+    addu    $t2, $t2, $t4               # hi_12 = hi1 + hi2
+    addu    $t2, $t2, $t1               # hi_12 += carry1
+
+    # Mo rong dau 32->64 bit cho WEIGHT_BIAS va cong vao ($t2:$t0) -> ($t2:$t3)
+    lw      $t6, WEIGHT_BIAS
+    sra     $t7, $t6, 31                # $t7 = sign_ext(BIAS)
+    addu    $t3, $t0, $t6               # z_lo = lo_12 + BIAS
+    sltu    $t1, $t3, $t0               # carry2 = (z_lo < lo_12) ? 1 : 0
+    addu    $t2, $t2, $t7               # z_hi = hi_12 + sign_ext(BIAS)
+    addu    $t2, $t2, $t1               # z_hi += carry2  => logit_z = ($t2:$t3)
+
+    # So sanh 64-bit signed: logit_z ($t2:$t3) >= WEIGHT_THRESHOLD ($t7:$t6)
+    lw      $t6, WEIGHT_THRESHOLD
+    sra     $t7, $t6, 31                # $t7 = sign_ext(THRESHOLD)
+
+    slt     $t0, $t2, $t7               # z_hi < th_hi (signed) => logit_z < threshold
+    bnez    $t0, cf_handle_normal
+    slt     $t0, $t7, $t2               # th_hi < z_hi (signed) => logit_z > threshold
+    bnez    $t0, cf_frame_warning
+    sltu    $t0, $t3, $t6               # z_hi == th_hi => so sanh 32-bit thap (unsigned)
+    bnez    $t0, cf_handle_normal
 
     # ------------------------------------------------------------------------
-    # [Kiem tra 3]: Kiem tra khoang cach thoi gian (Gap > 300ms)
+    # [Buoc 3]: Bo loc thoi gian cho frame WARNING (ai_temporal_filter.v)
     # ------------------------------------------------------------------------
-cf_check_gap:
-    beqz    $s3, cf_eval_threshold      # Neu chua co last_valid thi bo qua kiem tra Gap
-    sub     $t0, $a0, $s2               # delta_ms = timestamp_ms - last_valid_ms
-    ble     $t0, MAX_GAP_MS, cf_eval_threshold
-    # Neu delta_ms > 300ms: Huy chuoi canh bao cu
-    li      $s0, 0                      # streak_active = 0
+cf_frame_warning:
+    beqz    $s3, cf_start_new_streak    # !has_last_valid -> bat dau chuoi moi
+    beqz    $s0, cf_start_new_streak    # !streak_active  -> bat dau chuoi moi
 
-    # ------------------------------------------------------------------------
-    # [Kiem tra 4]: Danh gia nguong vi pham ung vien (EAR < 200 || MAR > 500)
-    # ------------------------------------------------------------------------
-cf_eval_threshold:
-    li      $t1, 0                      # is_violation = 0
+    # Kiem tra non_monotonic: timestamp_ms <= last_valid_ms (unsigned)
+    sltu    $t0, $s2, $a0               # $t0 = 1 neu last_valid_ms < timestamp_ms
+    beqz    $t0, cf_start_new_streak    # neu timestamp <= last_valid_ms -> reset chuoi moi
 
-    # Kiem tra EAR < 200
-    slti    $t2, $a1, EAR_THRESHOLD     # $t2 = (ear_int < 200) ? 1 : 0
-    bnez    $t2, cf_mark_violation
+    # Kiem tra gap_too_large: (timestamp_ms - last_valid_ms) > MAX_GAP_MS
+    subu    $t0, $a0, $s2               # delta_ms = timestamp_ms - last_valid_ms
+    li      $t1, MAX_GAP_MS
+    sltu    $t0, $t1, $t0               # $t0 = 1 neu MAX_GAP_MS < delta_ms
+    bnez    $t0, cf_start_new_streak    # gap > 300ms -> reset chuoi moi
 
-    # Kiem tra MAR > 500 <=> 500 < mar_int
-    li      $t3, MAR_THRESHOLD
-    slt     $t4, $t3, $a2               # $t4 = (500 < mar_int) ? 1 : 0
-    bnez    $t4, cf_mark_violation
-
-    # Khong vi pham nguong (Mat mo binh thuong, khong ngap)
-    j       cf_handle_normal
-
-cf_mark_violation:
-    li      $t1, 1                      # is_violation = 1
-
-    # Neu dang khong co chuoi vi pham nao -> Bat dau chuoi moi
-    bnez    $s0, cf_update_duration
-    li      $s0, 1                      # streak_active = 1
-    move    $s1, $a0                    # start_ms = timestamp_ms
-
-cf_update_duration:
-    # Cap nhat thong tin frame hop le
+    # Tiep tuc chuoi canh bao hien tai
     li      $s3, 1                      # has_last_valid = 1
     move    $s2, $a0                    # last_valid_ms = timestamp_ms
+    subu    $t5, $a0, $s1               # next_dur = timestamp_ms - start_ms
+    li      $t1, MIN_DURATION_MS
+    sltu    $t0, $t5, $t1               # next_dur < MIN_DURATION_MS?
+    bnez    $t0, cf_ret_normal_keep
 
-    # Tinh thoi luong chuoi vi pham hien tai: duration = timestamp - start_ms
-    sub     $t5, $a0, $s1
+    # Dat du >= 800ms -> Kich hoat WARNING
+    li      $v0, STATUS_WARNING
+    move    $v1, $v0
+    jr      $ra
 
-    # So sanh duration >= 800ms
-    bge     $t5, MIN_DURATION_MS, cf_ret_warning
+cf_start_new_streak:
+    li      $s0, 1                      # streak_active = 1
+    move    $s1, $a0                    # start_ms = timestamp_ms
+    li      $s3, 1                      # has_last_valid = 1
+    move    $s2, $a0                    # last_valid_ms = timestamp_ms
+    li      $t1, MIN_DURATION_MS
+    beqz    $t1, cf_ret_warning_direct
 
-    # Chua du 800ms -> Voi vang chua bao dong, tam thoi giu NORMAL
+cf_ret_normal_keep:
     li      $v0, STATUS_NORMAL
     move    $v1, $v0
     jr      $ra
 
-cf_ret_warning:
-    # Da vi pham lien tuc >= 800ms -> Kich hoat canh bao WARNING
+cf_ret_warning_direct:
     li      $v0, STATUS_WARNING
     move    $v1, $v0
     jr      $ra
 
 cf_handle_normal:
-    # Reset chuoi vi pham
+    # Frame binh thuong: reset chuoi nhung van cap nhat last_valid_ms
     li      $s0, 0                      # streak_active = 0
     li      $s3, 1                      # has_last_valid = 1
     move    $s2, $a0                    # last_valid_ms = timestamp_ms
@@ -367,7 +394,7 @@ cf_handle_normal:
     jr      $ra
 
 cf_ret_unknown:
-    # Mat mat, du lieu -1 hoac loi thoi gian: Xoa sach chuoi va tra ve UNKNOWN
+    # Mat mat hoac du lieu -1: ngat chuoi ngay lap tuc, tra ve UNKNOWN
     li      $s0, 0                      # streak_active = 0
     li      $s3, 0                      # has_last_valid = 0
     li      $s1, 0                      # start_ms = 0
