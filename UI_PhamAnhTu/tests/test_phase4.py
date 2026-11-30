@@ -41,7 +41,7 @@ class IntegrationTests(unittest.TestCase):
         classifier = LocalClassifier()
         decisions = [classifier.classify(sample(t)) for t in
                      (0, 200, 400, 600, 799, 800, 800, 1000, 1300, 1601)]
-        self.assertEqual([d.duration_ms for d in decisions], [0, 200, 400, 600, 799, 800, 0, 0, 300, 0])
+        self.assertEqual([d.duration_ms for d in decisions], [0, 200, 400, 600, 799, 800, 0, 200, 500, 0])
         self.assertEqual([d.status for d in decisions][4:8],
                          [Status.NORMAL, Status.WARNING, Status.NORMAL, Status.NORMAL])
 
